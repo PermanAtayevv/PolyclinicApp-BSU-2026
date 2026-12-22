@@ -1,0 +1,33 @@
+# Android & Gradle
+*.iml
+.gradle/
+.idea/
+.kotlin/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.log
+
+# Секреты и локальные настройки (НЕ загружать в публичный репозиторий)
+local.properties
+*.jks
+*.keystore
+
+# Firebase & Cloud Functions (TypeScript)
+functions/node_modules/
+functions/lib/
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+
+# Системные файлы ОС
+.DS_Store
+Thumbs.db

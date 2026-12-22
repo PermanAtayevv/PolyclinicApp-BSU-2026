@@ -1,0 +1,98 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Вспомогательные функции проверки аутентификации и ролей
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function getRole() {
+      return request.auth.token.role;
+    }
+    function isAdmin() {
+      return isSignedIn() && getRole() == 'admin';
+    }
+    function isDoctorOf(doctorId) {
+      return isSignedIn() && getRole() == 'doctor'
+             && request.auth.token.doctorId == doctorId;
+    }
+
+    // 1. Коллекция профилей пользователей
+    match /users/{userId} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow create: if isSignedIn() && request.auth.uid == userId
+                    && request.resource.data.role == 'patient';
+
+      // Пользователь может менять ФИО, телефон и fcmToken, но не свою роль
+      allow update: if isSignedIn() && (
+        (request.auth.uid == userId
+         && request.resource.data.role == resource.data.role)
+        || isAdmin()
+      );
+      allow delete: if isAdmin();
+    }
+
+    // 2. Справочник врачей и 3. Графики их работы
+    match /doctors/{doctorId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+    match /schedules/{doctorId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin() || isDoctorOf(doctorId);
+    }
+
+    // 4. Блокировки временных слотов (участвуют в транзакциях)
+    match /slot_locks/{slotId} {
+      allow read: if isSignedIn();
+      // Первичное занятие ранее свободного слота
+      allow create: if isSignedIn()
+                    && request.resource.data.patientId == request.auth.uid
+                    && request.resource.data.status == 'active';
+      // Освобождение слота при отмене ИЛИ повторное занятие отмененного слота
+      allow update: if isSignedIn() && (
+        // Освобождение слота владельцем, врачом или администратором
+        (resource.data.status == 'active'
+         && request.resource.data.status == 'cancelled'
+         && (resource.data.patientId == request.auth.uid
+             || isDoctorOf(resource.data.doctorId)
+             || isAdmin()))
+        ||
+        // Повторное бронирование ранее отмененного окна
+        (resource.data.status == 'cancelled'
+         && request.resource.data.status == 'active'
+         && request.resource.data.patientId == request.auth.uid)
+        || isAdmin()
+      );
+      allow delete: if isAdmin();
+    }
+
+    // 5. Журнал медицинских талонов
+    match /appointments/{appointmentId} {
+      // Пациент читает только свои записи, врач — записи к себе, админ — все
+      allow read: if isSignedIn() && (
+        resource.data.patientId == request.auth.uid
+        || isDoctorOf(resource.data.doctorId)
+        || isAdmin()
+      );
+      // Создание записи возможно только для самого себя со статусом active
+      allow create: if isSignedIn()
+                    && request.resource.data.patientId == request.auth.uid
+                    && request.resource.data.status == 'active';
+      allow update: if isSignedIn() && (
+        // Пациент может только отменить свою активную или подтвержденную запись
+        (resource.data.patientId == request.auth.uid
+         && resource.data.status in ['active', 'confirmed']
+         && request.resource.data.status == 'cancelled')
+        ||
+        // Врач может завершить прием (добавив заключение) или отменить его
+        (isDoctorOf(resource.data.doctorId)
+         && resource.data.status in ['active', 'confirmed']
+         && request.resource.data.status in ['completed', 'cancelled'])
+        ||
+        // Администратор имеет полные права диспетчеризации
+        isAdmin()
+      );
+      allow delete: if isAdmin();
+    }
+  }
+}
